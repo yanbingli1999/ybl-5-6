@@ -1,9 +1,9 @@
 import React from 'react';
-import { Play, Pause, RotateCcw, SkipForward, Save, Camera } from 'lucide-react';
+import { Play, Pause, RotateCcw, SkipForward, Save, Camera, GitBranch } from 'lucide-react';
 import useSimulationStore from '../store/useSimulationStore';
 import useSimulation from '../hooks/useSimulation';
 import api from '../services/api';
-import type { TemperatureSnapshot } from '@shared/types';
+import type { TemperatureSnapshot, ExperimentVersion, ExperimentConfig } from '@shared/types';
 
 export const ControlBar: React.FC = () => {
   const {
@@ -11,16 +11,26 @@ export const ControlBar: React.FC = () => {
     totalSteps,
     currentTemperature,
     currentExperimentId,
+    currentVersionId,
     addSnapshot,
+    setExperiments,
+    experiments,
+    setCurrentExperimentId,
+    versions,
+    addVersion,
+    setCurrentVersionId,
+    markConfigSaved,
+    detectChanges,
+    setVersions,
   } = useSimulationStore();
 
   const { play, pause, reset, stepForward, isRunning, isPaused, isFinished, isIdle } = useSimulation();
 
-  const generateId = () => `snap_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+  const generateId = (prefix: string) => `${prefix}_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
 
   const handleSaveSnapshot = async () => {
     const snapshot: TemperatureSnapshot = {
-      id: generateId(),
+      id: generateId('snap'),
       experimentId: currentExperimentId || 'default',
       step: currentStep,
       timestamp: Date.now(),
@@ -36,32 +46,90 @@ export const ControlBar: React.FC = () => {
     }
   };
 
-  const handleSaveExperiment = async () => {
-    const config = {
-      id: currentExperimentId || generateId(),
+  const buildConfig = (id: string): ExperimentConfig => {
+    const state = useSimulationStore.getState();
+    return {
+      id,
       name: `实验 ${new Date().toLocaleString('zh-CN')}`,
       createdAt: Date.now(),
-      grid: useSimulationStore.getState().grid,
-      materialId: useSimulationStore.getState().materialId,
-      boundaryConditions: useSimulationStore.getState().boundaryConditions,
-      initialHeatSources: useSimulationStore.getState().initialHeatSources,
-      totalSteps: useSimulationStore.getState().totalSteps,
-      timeStep: useSimulationStore.getState().timeStep,
+      grid: { ...state.grid },
+      materialId: state.materialId,
+      boundaryConditions: { ...state.boundaryConditions },
+      initialHeatSources: state.initialHeatSources.map(s => ({ ...s })),
+      totalSteps: state.totalSteps,
+      timeStep: state.timeStep,
+    };
+  };
+
+  const createVersion = async (config: ExperimentConfig, parentId: string | null) => {
+    const changeInfo = detectChanges();
+    const state = useSimulationStore.getState();
+
+    const expVersions = versions.filter(v => v.experimentId === config.id);
+    const branchCount = expVersions.filter(v => v.parentId === parentId).length;
+    const versionNum = parentId === null ? expVersions.filter(v => v.parentId === null).length + 1 : branchCount + 1;
+
+    const versionName = parentId === null ? `v${versionNum}` : `v${versionNum}.${branchCount + 1}`;
+
+    const version: ExperimentVersion = {
+      id: generateId('ver'),
+      experimentId: config.id,
+      parentId,
+      versionName: changeInfo.summary === '初始版本' ? '初始版本' : versionName,
+      config,
+      changeSummary: changeInfo.summary,
+      changeTypes: changeInfo.changeTypes,
+      keyParams: changeInfo.keyParams,
+      createdAt: Date.now(),
     };
 
     try {
-      if (!currentExperimentId) {
-        await api.experiments.create(config);
-        useSimulationStore.getState().setCurrentExperimentId(config.id);
-        useSimulationStore.getState().setExperiments([
-          ...useSimulationStore.getState().experiments,
-          config,
-        ]);
-      } else {
-        await api.experiments.update(currentExperimentId, config);
-      }
+      await api.versions.create(version);
+      addVersion(version);
+      setCurrentVersionId(version.id);
+      markConfigSaved();
+      return version;
     } catch (error) {
-      console.error('保存实验失败:', error);
+      console.error('创建版本失败:', error);
+      return null;
+    }
+  };
+
+  const handleSaveExperiment = async () => {
+    const state = useSimulationStore.getState();
+    const changeInfo = state.detectChanges();
+
+    if (!currentExperimentId) {
+      const newId = generateId('exp');
+      const config = buildConfig(newId);
+
+      try {
+        await api.experiments.create(config);
+        setCurrentExperimentId(newId);
+        setExperiments([...state.experiments, config]);
+        await createVersion(config, null);
+      } catch (error) {
+        console.error('保存实验失败:', error);
+      }
+    } else {
+      if (!changeInfo.hasChanges) {
+        return;
+      }
+
+      const config = buildConfig(currentExperimentId);
+      const existingIdx = state.experiments.findIndex(e => e.id === currentExperimentId);
+      if (existingIdx >= 0) {
+        const updatedExperiments = [...state.experiments];
+        updatedExperiments[existingIdx] = config;
+        setExperiments(updatedExperiments);
+      }
+
+      try {
+        await api.experiments.update(currentExperimentId, config);
+        await createVersion(config, state.currentVersionId);
+      } catch (error) {
+        console.error('更新实验失败:', error);
+      }
     }
   };
 
@@ -123,7 +191,8 @@ export const ControlBar: React.FC = () => {
             className="flex items-center gap-2 px-4 py-2.5 bg-blue-500/90 hover:bg-blue-500 text-white rounded-xl transition-all hover:scale-105 shadow-lg shadow-blue-500/20 text-sm font-medium"
           >
             <Save className="w-4 h-4" />
-            保存实验
+            保存实验 / 版本
+            <GitBranch className="w-3.5 h-3.5 opacity-70" />
           </button>
         </div>
       </div>

@@ -3,6 +3,7 @@ import type {
   ExperimentConfig,
   TemperatureSnapshot,
   ExperimentResult,
+  ExperimentVersion,
 } from '@shared/types';
 
 interface ApiResponse<T> {
@@ -95,11 +96,32 @@ export const favoritesApi = {
     }),
 };
 
+export const versionsApi = {
+  getByExperiment: (experimentId: string) =>
+    request<ExperimentVersion[]>(`/versions/${experimentId}`),
+  get: (experimentId: string, versionId: string) =>
+    request<ExperimentVersion>(`/versions/${experimentId}/${versionId}`),
+  create: (version: ExperimentVersion) =>
+    request<ExperimentVersion>('/versions', {
+      method: 'POST',
+      body: JSON.stringify(version),
+    }),
+  delete: (versionId: string) =>
+    request<void>(`/versions/${versionId}`, {
+      method: 'DELETE',
+    }),
+  deleteByExperiment: (experimentId: string) =>
+    request<void>(`/versions/experiment/${experimentId}`, {
+      method: 'DELETE',
+    }),
+};
+
 export const api = {
   materials: materialsApi,
   experiments: experimentsApi,
   snapshots: snapshotsApi,
   favorites: favoritesApi,
+  versions: versionsApi,
 };
 
 export default api;

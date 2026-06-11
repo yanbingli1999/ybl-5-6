@@ -8,6 +8,9 @@ import type {
   TemperatureSnapshot,
   ExperimentResult,
   SimulationMode,
+  ExperimentVersion,
+  VersionChangeType,
+  VersionKeyParams,
 } from '@shared/types';
 
 interface SimulationState {
@@ -34,8 +37,16 @@ interface SimulationState {
   snapshots: TemperatureSnapshot[];
   experiments: ExperimentConfig[];
   favorites: ExperimentResult[];
+  versions: ExperimentVersion[];
   
   currentExperimentId: string | null;
+  currentVersionId: string | null;
+  lastSavedConfig: {
+    grid: GridConfig;
+    boundaryConditions: BoundaryConditions;
+    materialId: string;
+    heatSources: HeatSource[];
+  } | null;
   hoveredCell: { x: number; y: number } | null;
   
   setMode: (mode: SimulationMode) => void;
@@ -68,6 +79,14 @@ interface SimulationState {
   setFavorites: (favorites: ExperimentResult[]) => void;
   setCurrentExperimentId: (id: string | null) => void;
   setHoveredCell: (cell: { x: number; y: number } | null) => void;
+
+  setVersions: (versions: ExperimentVersion[]) => void;
+  addVersion: (version: ExperimentVersion) => void;
+  removeVersion: (id: string) => void;
+  setCurrentVersionId: (id: string | null) => void;
+  markConfigSaved: () => void;
+  detectChanges: () => { hasChanges: boolean; changeTypes: VersionChangeType[]; summary: string; keyParams: VersionKeyParams };
+  loadVersion: (version: ExperimentVersion) => void;
   
   reset: () => void;
 }
@@ -85,6 +104,22 @@ const DEFAULT_BC: BoundaryConditions = {
   right: 25,
   type: 'dirichlet',
 };
+
+function gridsEqual(a: GridConfig, b: GridConfig): boolean {
+  return a.width === b.width && a.height === b.height && a.cellSize === b.cellSize;
+}
+
+function boundariesEqual(a: BoundaryConditions, b: BoundaryConditions): boolean {
+  return a.top === b.top && a.bottom === b.bottom && a.left === b.left && a.right === b.right && a.type === b.type;
+}
+
+function heatSourcesEqual(a: HeatSource[], b: HeatSource[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((s, i) => {
+    const t = b[i];
+    return s.x === t.x && s.y === t.y && s.temperature === t.temperature && s.radius === t.radius;
+  });
+}
 
 function createEmptyTemperature(grid: GridConfig): number[][] {
   const data: number[][] = [];
@@ -118,8 +153,11 @@ export const useSimulationStore = create<SimulationState>((set, get) => ({
   snapshots: [],
   experiments: [],
   favorites: [],
+  versions: [],
   
   currentExperimentId: null,
+  currentVersionId: null,
+  lastSavedConfig: null,
   hoveredCell: null,
   
   setMode: (mode) => set({ mode }),
@@ -181,6 +219,106 @@ export const useSimulationStore = create<SimulationState>((set, get) => ({
   setFavorites: (favorites) => set({ favorites }),
   setCurrentExperimentId: (id) => set({ currentExperimentId: id }),
   setHoveredCell: (cell) => set({ hoveredCell: cell }),
+
+  setVersions: (versions) => set({ versions }),
+  addVersion: (version) =>
+    set((state) => ({
+      versions: [...state.versions, version],
+    })),
+  removeVersion: (id) =>
+    set((state) => ({
+      versions: state.versions.filter(v => v.id !== id),
+    })),
+  setCurrentVersionId: (id) => set({ currentVersionId: id }),
+  markConfigSaved: () => {
+    const state = get();
+    set({
+      lastSavedConfig: {
+        grid: { ...state.grid },
+        boundaryConditions: { ...state.boundaryConditions },
+        materialId: state.materialId,
+        heatSources: state.initialHeatSources.map(s => ({ ...s })),
+      },
+    });
+  },
+  detectChanges: () => {
+    const state = get();
+    const last = state.lastSavedConfig;
+    const changeTypes: VersionChangeType[] = [];
+    const summaryParts: string[] = [];
+    const keyParams: VersionKeyParams = {};
+
+    if (!last) {
+      return {
+        hasChanges: true,
+        changeTypes: ['grid', 'boundary', 'material', 'heatSource'],
+        summary: '初始版本',
+        keyParams: {
+          grid: state.grid,
+          boundaryConditions: state.boundaryConditions,
+          materialId: state.materialId,
+          heatSourceCount: state.initialHeatSources.length,
+          heatSources: state.initialHeatSources,
+          totalSteps: state.totalSteps,
+        },
+      };
+    }
+
+    if (!gridsEqual(state.grid, last.grid)) {
+      changeTypes.push('grid');
+      summaryParts.push(`网格 ${last.grid.width}×${last.grid.height} → ${state.grid.width}×${state.grid.height}`);
+      keyParams.grid = state.grid;
+    }
+
+    if (!boundariesEqual(state.boundaryConditions, last.boundaryConditions)) {
+      changeTypes.push('boundary');
+      summaryParts.push('边界条件已更新');
+      keyParams.boundaryConditions = state.boundaryConditions;
+    }
+
+    if (state.materialId !== last.materialId) {
+      changeTypes.push('material');
+      summaryParts.push(`材料 ${last.materialId} → ${state.materialId}`);
+      keyParams.materialId = state.materialId;
+    }
+
+    if (!heatSourcesEqual(state.initialHeatSources, last.heatSources)) {
+      changeTypes.push('heatSource');
+      const diff = state.initialHeatSources.length - last.heatSources.length;
+      if (diff > 0) summaryParts.push(`新增 ${diff} 个热源`);
+      else if (diff < 0) summaryParts.push(`移除 ${-diff} 个热源`);
+      else summaryParts.push('热源已调整');
+      keyParams.heatSourceCount = state.initialHeatSources.length;
+      keyParams.heatSources = state.initialHeatSources;
+    }
+
+    keyParams.totalSteps = state.totalSteps;
+
+    return {
+      hasChanges: changeTypes.length > 0,
+      changeTypes,
+      summary: summaryParts.length > 0 ? summaryParts.join('；') : '无变更',
+      keyParams,
+    };
+  },
+  loadVersion: (version: ExperimentVersion) => {
+    const config = version.config;
+    set({
+      grid: config.grid,
+      boundaryConditions: config.boundaryConditions,
+      materialId: config.materialId,
+      initialHeatSources: config.initialHeatSources,
+      totalSteps: config.totalSteps,
+      timeStep: config.timeStep,
+      currentTemperature: createEmptyTemperature(config.grid),
+      temperatureHistory: [],
+      currentStep: 0,
+      mode: 'idle',
+      currentExperimentId: config.id,
+      currentVersionId: version.id,
+    });
+    get().markConfigSaved();
+  },
   
   reset: () =>
     set((state) => ({

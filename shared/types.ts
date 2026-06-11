@@ -55,4 +55,28 @@ export interface ExperimentResult {
   completedAt: number;
 }
 
+export type VersionChangeType = 'grid' | 'boundary' | 'material' | 'heatSource' | 'other';
+
+export interface VersionKeyParams {
+  grid?: GridConfig;
+  boundaryConditions?: BoundaryConditions;
+  materialId?: string;
+  heatSourceCount?: number;
+  heatSources?: HeatSource[];
+  totalSteps?: number;
+}
+
+export interface ExperimentVersion {
+  id: string;
+  experimentId: string;
+  parentId: string | null;
+  versionName: string;
+  config: ExperimentConfig;
+  changeSummary: string;
+  changeTypes: VersionChangeType[];
+  keyParams: VersionKeyParams;
+  createdAt: number;
+  branchName?: string;
+}
+
 export type SimulationMode = 'idle' | 'running' | 'paused' | 'finished';

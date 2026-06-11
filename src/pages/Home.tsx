@@ -14,6 +14,7 @@ export default function Home() {
     setExperiments,
     setFavorites,
     setSnapshots,
+    setVersions,
     currentExperimentId,
   } = useSimulationStore();
 
@@ -39,17 +40,24 @@ export default function Home() {
 
   useEffect(() => {
     if (currentExperimentId) {
-      const loadSnapshots = async () => {
+      const loadRelatedData = async () => {
         try {
-          const snapshots = await api.snapshots.getByExperiment(currentExperimentId);
+          const [snapshots, versions] = await Promise.all([
+            api.snapshots.getByExperiment(currentExperimentId),
+            api.versions.getByExperiment(currentExperimentId),
+          ]);
           setSnapshots(snapshots);
+          setVersions(versions);
         } catch (error) {
-          console.error('加载快照失败:', error);
+          console.error('加载关联数据失败:', error);
         }
       };
-      loadSnapshots();
+      loadRelatedData();
+    } else {
+      setVersions([]);
+      setSnapshots([]);
     }
-  }, [currentExperimentId, setSnapshots]);
+  }, [currentExperimentId, setSnapshots, setVersions]);
 
   return (
     <div className="h-screen w-screen flex flex-col bg-slate-950 overflow-hidden">
@@ -64,7 +72,7 @@ export default function Home() {
           </div>
         </div>
         <div className="flex items-center gap-4 text-xs text-slate-400">
-          <span className="px-2 py-1 bg-slate-800 rounded-md">v1.0.0</span>
+          <span className="px-2 py-1 bg-slate-800 rounded-md">v1.1.0 (版本管理)</span>
         </div>
       </header>
 
